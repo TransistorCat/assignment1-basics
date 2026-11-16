@@ -37,7 +37,22 @@ def generate_uncached(
     """Greedy full-prefix generation. Logits: one [B,Vocab] tensor per choice."""
     validate_generation(model, prompt, max_new_tokens)
     # TODO P1: start here. Requirements and zero-step behavior: assignment.md, Part 1.
-    raise NotImplementedError("P1: implement generate_uncached first")
+    step_logits = ()
+    for _ in range(max_new_tokens):
+        # 得到模型的输出logits,有B个样本，每个样本有T个token，每个token有Vocab个类别的logits
+        logits,_=model(prompt, use_cache=False, trace=trace)  # (B,T,Vocab)
+        # 选择最后一个位置的 logits
+        last_logits = torch.select(logits, 1, -1) # (B,Vocab)
+        # 选择最大概率的 token ID
+        next_token_ids = torch.argmax(last_logits, dim=-1, keepdim=True) # (B,1)
+        # 拼接新tokenID 
+        prompt = torch.cat((prompt, next_token_ids), dim=1) # (B,T+1) 
+
+        step_logits = step_logits + (last_logits,)
+        
+
+    
+    return GenerationResult(tokens=prompt, step_logits=step_logits)
 
 
 @torch.inference_mode()
