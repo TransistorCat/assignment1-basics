@@ -4,10 +4,11 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
+from einops import rearrange
 import torch
 from torch import nn
 
-from cs336_basics.MHA import MultiHeadSelfAttention
+from cs336_basics.MHA import MultiHeadSelfAttention, scaled_dot_product_attention
 from cs336_basics.transformer import TransformerBlock, TransformerLM
 
 # Reuse cs336_basics.MHA.scaled_dot_product_attention in your implementation.
@@ -127,8 +128,41 @@ class CacheAttention(nn.Module):
                     handle.remove()
 
         # TODO P2-attention: cached attention using the existing modules.
+        q_proj, k_proj, v_proj = torch.chunk(self.base.qkv_proj(x), 3, dim=-1) 
+        # 根据 self.num_heads 将 q_proj, k_proj, v_proj 重新排列为 (batch_size, num_heads, seq_len, d_k)
+        range_q = rearrange(q_proj, 'b s (h d) -> b h s d', h=self.base.num_heads)
+        range_k = rearrange(k_proj, 'b s (h d) -> b h s d', h=self.base.num_heads)
+        range_v = rearrange(v_proj, 'b s (h d) -> b h s d', h=self.base.num_heads)
+
+        # 计算 RoPE
+        token_positions = make_positions(past_length=past_key_value[0].shape[2] if past_key_value is not None else 0, new_length=x.shape[1], device=x.device)
+        if token_positions is None:
+            token_positions = torch.arange(x.size(1), device=x.device).unsqueeze(0).expand(x.size(0), -1)  # (batch_size, seq_len)
+        
+        if hasattr(self.base, 'rope'):
+            rope_q = self.base.rope(range_q, token_positions)
+            rope_k = self.base.rope(range_k, token_positions)
+        else:
+            rope_q = range_q
+            rope_k = range_k
+
+        past_k = past_key_value[0] if past_key_value is not None else torch.empty(0, device=x.device)
+        past_v = past_key_value[1] if past_key_value is not None else torch.empty(0, device=x.device)
+        present_k = torch.cat((past_k, rope_k), dim=2)  # (B,H,P+T,D)
+        present_v = torch.cat((past_v, range_v), dim=2)  # (B,H,P+T,D)
+        present = (present_k, present_v)
+
+        mask = make_causal_mask(past_length=past_k.shape[2] if past_key_value is not None else 0, new_length=x.shape[1], device=x.device)  # (T,P+T)
+        # 计算缩放点积注意力
+        attn_output = scaled_dot_product_attention(rope_q, present_k, present_v, mask=mask)  # (batch_size, num_heads, seq_len, d_k)
+
+        range_attn_output = rearrange(attn_output, 'b h s d -> b s (h d)')  # (batch_size, seq_len, d_model)
+
+        out = self.base.out_proj(range_attn_output)  # (batch_size, seq_len, d_model)
         # Contract and trace fields: assignment.md, Parts 2 and 3, experiment B.
-        raise NotImplementedError("P2-attention: implement cached CacheAttention.forward")
+
+
+        return out, present
 
 
 class CacheBlock(nn.Module):
@@ -158,6 +192,7 @@ class CacheBlock(nn.Module):
             return x + self.ffn(self.norm2(x)), None
 
         # TODO P2-block: preserve the existing Block's computation and return its cache.
+
         raise NotImplementedError("P2-block: implement cached CacheBlock.forward")
 
 
