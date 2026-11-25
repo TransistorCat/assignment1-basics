@@ -53,17 +53,25 @@ class ShapeTrace:
         if self.echo:
             print(json.dumps(event, ensure_ascii=False))
 
-
+# 本次输入的每个 Token 在完整序列中处于哪个位置。
 def make_positions(past_length: int, new_length: int, *, device: torch.device) -> torch.Tensor:
     """Return shared absolute positions, long [T]. Reject P<0 and T<=0."""
     # TODO P3-position: see Part 3; no RoPE formula needs to be rewritten.
-    raise NotImplementedError("P3-position: implement make_positions")
+    if past_length < 0 or new_length <= 0:
+        raise ValueError("past_length must be nonnegative and new_length must be positive")
+    positions = torch.arange(past_length ,past_length+new_length, dtype=torch.long, device=device)
+    return positions
 
 
 def make_causal_mask(past_length: int, new_length: int, *, device: torch.device) -> torch.Tensor:
     """Return bool [T,P+T]; True means visible. Reject P<0 and T<=0."""
     # TODO P3-mask: support both single-token and multi-token incremental input.
-    raise NotImplementedError("P3-mask: implement make_causal_mask")
+    if past_length < 0 or new_length <= 0:
+        raise ValueError("past_length must be nonnegative and new_length must be positive")
+    # 生成一个下三角矩阵，表示每个新token可以看到的位置
+    mask = torch.tril(torch.ones(new_length, past_length + new_length, dtype=torch.bool, device=device),diagonal=past_length)
+    return mask     
+
 
 
 class CacheAttention(nn.Module):
